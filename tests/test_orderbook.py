@@ -85,7 +85,11 @@ def test_view_second_levels_and_imbalance():
     assert v.second_bid == 0.41
     assert v.best_ask == 0.44
     assert v.second_ask == 0.45
-    assert -1.0 <= v.imbalance <= 1.0
+    # mid = 0.43 -> 5% band is [0.4085, 0.4515]:
+    # bids in [0.4085, 0.42] = 0.41 (200) + 0.42 (50) = 250; asks in [0.44, 0.4515] = 0.44 (30) + 0.45 (80) = 110
+    assert v.bid_depth == pytest.approx(250.0)
+    assert v.ask_depth == pytest.approx(110.0)
+    assert v.imbalance == pytest.approx((250.0 - 110.0) / 360.0)
 
 
 def test_no_price_mirror():
