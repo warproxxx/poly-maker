@@ -72,6 +72,32 @@ def test_ignores_maker_orders_that_are_not_ours():
     assert normalize_trade(msg, OUR, _other) == []
 
 
+def test_matches_proxy_funder_or_signer_address_collection():
+    # In signature_type 1/2/3 (proxy / Safe / POLY_1271 deposit wallet), CLOB orders
+    # carry maker_address == funder rather than the signing EOA.
+    signer = "0xSignerEoa"
+    funder = "0xDepositProxyFunder"
+    msg = {
+        "event_type": "trade",
+        "market": "0xcond",
+        "asset_id": "yes-tok",
+        "side": "SELL",
+        "outcome": "Yes",
+        "status": "MATCHED",
+        "id": "trade_proxy",
+        "timestamp": "1700000000000",
+        "maker_orders": [
+            {"maker_address": funder.upper(), "matched_amount": "25", "price": "0.48", "outcome": "Yes"}
+        ],
+    }
+    evs = normalize_trade(msg, (funder, signer), _other)
+    assert len(evs) == 1
+    assert evs[0].token_id == "yes-tok"
+    assert evs[0].our_side is Side.BUY
+    assert evs[0].size == 25.0
+    assert normalize_trade(msg, "", _other) == []
+
+
 def test_normalize_order_remaining_and_cancel():
     ev = normalize_order({
         "event_type": "order", "asset_id": "yes-tok", "side": "BUY", "price": "0.49",

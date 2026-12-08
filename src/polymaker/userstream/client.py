@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 
 import websockets
@@ -26,7 +26,7 @@ class UserStream:
     def __init__(
         self,
         creds: Any,
-        our_address: str,
+        our_address: str | Collection[str],
         processor: UserEventProcessor,
         *,
         other_token: Callable[[str], str | None],

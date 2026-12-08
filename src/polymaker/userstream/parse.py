@@ -13,7 +13,7 @@ NOTE: exact field names must be reconfirmed in the Phase-2 wallet spike
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 
 from polymaker.domain import Side, TradeState
@@ -39,7 +39,7 @@ def _ts(msg: dict[str, Any]) -> float:
 
 def normalize_trade(
     msg: dict[str, Any],
-    our_address: str,
+    our_address: str | Collection[str],
     other_token: Callable[[str], str | None],
 ) -> list[TradeEvent]:
     """Extract our maker fills from a `trade` event. Returns one TradeEvent per
@@ -52,11 +52,14 @@ def normalize_trade(
     taker_outcome = msg.get("outcome")
     ts = _ts(msg)
     trade_id = str(msg.get("id", ""))
-    addr = our_address.lower()
+    raw_addrs = (our_address,) if isinstance(our_address, str) else our_address
+    addrs = {a.lower() for a in raw_addrs if a}
+    if not addrs:
+        return []
 
     out: list[TradeEvent] = []
     for i, mo in enumerate(msg.get("maker_orders", []) or []):
-        if str(mo.get("maker_address", "")).lower() != addr:
+        if str(mo.get("maker_address", "")).lower() not in addrs:
             continue
         try:
             size = float(mo.get("matched_amount", 0))

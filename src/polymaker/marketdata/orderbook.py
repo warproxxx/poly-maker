@@ -170,8 +170,8 @@ class OrderBook:
         bid_depth = ask_depth = 0.0
         if bb is not None and ba is not None:
             mid = (bb.price + ba.price) / 2.0
-            bid_depth = self.depth_within(Side.BUY, bb.price, mid * (1 + band_frac))
-            ask_depth = self.depth_within(Side.SELL, mid * (1 - band_frac), ba.price)
+            bid_depth = self.depth_within(Side.BUY, mid * (1 - band_frac), bb.price)
+            ask_depth = self.depth_within(Side.SELL, ba.price, mid * (1 + band_frac))
         return BookView(
             best_bid=bb.price if bb else None,
             best_bid_size=bb.size if bb else 0.0,
