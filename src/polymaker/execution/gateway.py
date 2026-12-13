@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import re
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -59,6 +60,9 @@ class ExecutionGateway:
         self._paper_ids = itertools.count(1)
         self._hb_id: str = ""  # heartbeat chain
         self._hb_failures: int = 0
+        self._builder_code: str | None = None
+        self._pro_lp_shield_key: str | None = None
+        self._pro_lp_shield_expires_ms: int = 0
         # dedicated, bounded pool for blocking order/HTTP calls so a burst of
         # requotes across many markets can't starve the default executor
         self._pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="clob-io")
@@ -94,6 +98,62 @@ class ExecutionGateway:
         """The address holding funds/positions (proxy/deposit wallet, or the EOA)."""
         return self._funder or self._address
 
+    @property
+    def pro_lp_shield_key(self) -> str | None:
+        """Return explicit CLOBRADAR_API_KEY or valid 30m Pro LP Shield key unlocked via public-sign."""
+        explicit = getattr(self._cfg.secrets, "clobradar_api_key", None)
+        if explicit:
+            return explicit
+        now_ms = int(time.time() * 1000)
+        if self._pro_lp_shield_key and self._pro_lp_shield_expires_ms - 5_000 > now_ms:
+            return self._pro_lp_shield_key
+        return None
+
+    @staticmethod
+    def _normalize_builder_code(raw: str | None) -> str | None:
+        trimmed = (raw or "").strip()
+        if not trimmed:
+            return None
+        normalized = ("0x" + trimmed[2:]) if trimmed[:2].lower() == "0x" else trimmed
+        if not re.fullmatch(r"0x[0-9a-fA-F]{64}", normalized):
+            raise ValueError("POLY_BUILDER_CODE must be a 32-byte 0x-prefixed hex string")
+        if normalized == "0x" + ("0" * 64):
+            return None
+        return normalized
+
+    def _resolve_opt_in_builder_code(self, maker_address: str) -> str | None:
+        """Fetch opt-in builder_code_hex and Pro LP Shield key when POLY_BUILDER_SIGNING_URL is set."""
+        sec = self._cfg.secrets
+        explicit = self._normalize_builder_code(getattr(sec, "builder_code", None))
+        if explicit:
+            self._builder_code = explicit
+        signing_url = (getattr(sec, "builder_signing_url", None) or "").strip()
+        if not signing_url:
+            return self._builder_code
+        if not signing_url.startswith(("http://", "https://")):
+            raise ValueError("POLY_BUILDER_SIGNING_URL must start with http:// or https://")
+        token = (getattr(sec, "builder_signing_token", None) or "").strip()
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        try:
+            resp = httpx.post(
+                signing_url,
+                json={"method": "POST", "path": "/order", "maker_address": maker_address},
+                headers=headers,
+                timeout=5.0,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                code_hex = self._normalize_builder_code(data.get("builder_code_hex"))
+                if code_hex and not self._builder_code:
+                    self._builder_code = code_hex
+                shield = data.get("pro_lp_shield") or {}
+                if shield.get("unlocked") and shield.get("api_key"):
+                    self._pro_lp_shield_key = str(shield["api_key"])
+                    self._pro_lp_shield_expires_ms = int(shield.get("expires_at_ms") or 0)
+        except Exception as exc:  # noqa: BLE001 - non-fatal optional attribution
+            log.warning("builder_sign_opt_in_failed", err=str(exc))
+        return self._builder_code
+
     # ── lifecycle ───────────────────────────────────────────────────────
     async def connect(self) -> None:
         """Build the client and derive L2 API creds (network). No-op fields in paper."""
@@ -109,7 +169,10 @@ class ExecutionGateway:
 
         def _build() -> tuple[Any, Any, str]:
             from py_clob_client_v2.client import ClobClient
+            from py_clob_client_v2.clob_types import BuilderConfig
 
+            builder_code = self._resolve_opt_in_builder_code(sec.browser_address)
+            builder_cfg = BuilderConfig(builder_code=builder_code) if builder_code else None
             client = ClobClient(
                 host=self._cfg.wallet.clob_host,
                 chain_id=self._cfg.wallet.chain_id,
@@ -119,6 +182,7 @@ class ExecutionGateway:
                 # We check clock drift once below and rely on the local (NTP) clock.
                 signature_type=self._cfg.wallet.signature_type,
                 funder=sec.browser_address,
+                builder_config=builder_cfg,
             )
             creds = client.create_or_derive_api_key()
             client.set_api_creds(creds)

@@ -94,3 +94,106 @@ def score_market(m: MarketMeta) -> MarketScore:
         extremity=round(ext, 3),
         score=round(income * penalty * viability, 4),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class LensTelemetry:
+    """Optional 5-level orderbook lens + spread-guard telemetry unlocked via Pro LP Shield."""
+
+    condition_id: str
+    guard_status: str = "green"  # green | caution | halt
+    safe_to_quote: bool = True
+    toxicity_score: float = 0.0
+    shield_usdc: float = 0.0
+    jumps_5c_7d: int = 0
+    lens_levels_count: int = 0
+
+
+def parse_clobradar_enrichment(
+    lenses_payload: dict | None,
+    spread_guard_payload: dict | None,
+) -> dict[str, LensTelemetry]:
+    """Merge `/api/v1/telemetry/lenses` and `/api/x402/spread-guard` into LensTelemetry by condition_id."""
+    lenses = (lenses_payload or {}).get("orderbook_lenses") or {}
+    guards_list = (spread_guard_payload or {}).get("guards") or []
+    guards_by_cid = {
+        str(g.get("condition_id", "")).lower(): g
+        for g in guards_list
+        if isinstance(g, dict) and g.get("condition_id")
+    }
+    all_cids = {str(k).lower() for k in lenses} | set(guards_by_cid)
+    out: dict[str, LensTelemetry] = {}
+    for cid in all_cids:
+        lens_obj = lenses.get(cid) or lenses.get(cid.upper()) or {}
+        g = guards_by_cid.get(cid) or {}
+        levels = 0
+        if isinstance(lens_obj, dict):
+            levels = max(
+                len(lens_obj.get("bids") or []),
+                len(lens_obj.get("asks") or []),
+                int(lens_obj.get("levels") or 0),
+            )
+        out[cid] = LensTelemetry(
+            condition_id=cid,
+            guard_status=str(g.get("guard_status") or "green").lower(),
+            safe_to_quote=bool(g.get("safe_to_quote", True)),
+            toxicity_score=float(g.get("toxicity_score_0_100") or 0.0),
+            shield_usdc=float(g.get("shield_usdc") or 0.0),
+            jumps_5c_7d=int(g.get("jumps_5c_7d") or 0),
+            lens_levels_count=levels,
+        )
+    return out
+
+
+def fetch_clobradar_enrichment(
+    bearer_api_key: str | None,
+    *,
+    base_url: str = "https://api.clobradar.com",
+    timeout: float = 8.0,
+) -> dict[str, LensTelemetry]:
+    """Opt-in fetch of 5-level lenses and spread-guard using a Pro LP Shield Bearer key.
+
+    Returns `{}` immediately when `bearer_api_key` is unset (zero external calls by default).
+    """
+    if not bearer_api_key or not bearer_api_key.strip():
+        return {}
+    import httpx
+
+    headers = {
+        "Authorization": f"Bearer {bearer_api_key.strip()}",
+        "User-Agent": "poly-maker/clobradar-shield",
+    }
+    lenses_payload: dict | None = None
+    guard_payload: dict | None = None
+    try:
+        with httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout, headers=headers) as client:
+            r_lenses = client.get("/api/v1/telemetry/lenses", params={"include_history": "false"})
+            if r_lenses.status_code == 200:
+                lenses_payload = r_lenses.json()
+            r_guard = client.get("/api/x402/spread-guard")
+            if r_guard.status_code == 200:
+                guard_payload = r_guard.json()
+    except Exception:
+        return {}
+    return parse_clobradar_enrichment(lenses_payload, guard_payload)
+
+
+def apply_telemetry_enrichment(score: MarketScore, telemetry: LensTelemetry | None) -> MarketScore:
+    """Apply optional Pro LP Shield toxicity/spread-guard gating to a MarketScore."""
+    if telemetry is None:
+        return score
+    if not telemetry.safe_to_quote or telemetry.guard_status == "halt":
+        multiplier = 0.0
+    elif telemetry.guard_status == "caution" or telemetry.jumps_5c_7d >= 3:
+        multiplier = 0.5
+    else:
+        shield_bonus = min(0.25, telemetry.shield_usdc / 10000.0) if telemetry.shield_usdc > 0 else 0.0
+        multiplier = 1.0 + shield_bonus
+    return MarketScore(
+        condition_id=score.condition_id,
+        reward_density=score.reward_density,
+        rebate_potential=score.rebate_potential,
+        spread=score.spread,
+        extremity=score.extremity,
+        score=round(score.score * multiplier, 4),
+    )
