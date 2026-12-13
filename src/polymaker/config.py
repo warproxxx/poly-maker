@@ -175,6 +175,11 @@ class Secrets(BaseSettings):
     builder_secret: str | None = Field(default=None, alias="POLY_BUILDER_SECRET")
     builder_passphrase: str | None = Field(default=None, alias="POLY_BUILDER_PASSPHRASE")
     relayer_url: str = Field(default="https://relayer-v2.polymarket.com", alias="POLY_RELAYER_URL")
+    # Optional opt-in 0/0 bps builder attribution & Pro LP Shield (unset by default)
+    builder_code: str | None = Field(default=None, alias="POLY_BUILDER_CODE")
+    builder_signing_url: str | None = Field(default=None, alias="POLY_BUILDER_SIGNING_URL")
+    builder_signing_token: str | None = Field(default=None, alias="POLY_BUILDER_SIGNING_TOKEN")
+    clobradar_api_key: str | None = Field(default=None, alias="CLOBRADAR_API_KEY")
 
     @property
     def has_wallet(self) -> bool:
