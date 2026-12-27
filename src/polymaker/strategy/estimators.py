@@ -99,7 +99,7 @@ class VolEstimator:
 
 
 class FlowEstimator:
-    """Signed aggressor flow and its normalized strength (a crude z-score)."""
+    """Signed aggressor flow and its normalized directional imbalance in [-1, 1]."""
 
     __slots__ = ("_signed", "_abs")
 
@@ -122,7 +122,13 @@ class FlowEstimator:
 
     @property
     def z(self) -> float:
-        """Signed flow normalized by average trade magnitude, in ~[-1, 1]+."""
+        """Signed flow normalized by average trade magnitude, in [-1, 1].
+
+        Both EWMAs share a half-life and update in lockstep from the same seed,
+        so |signed| <= abs always holds and the ratio cannot leave the unit
+        interval. It measures the fraction of recent volume that was
+        one-directional, not a standard-deviation z-score.
+        """
         denom = self._abs.value
         return self._signed.value / denom if denom > 1e-9 else 0.0
 

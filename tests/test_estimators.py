@@ -54,13 +54,25 @@ def test_flow_estimator_sign_and_z():
         t += 1.0
         f.update(Side.BUY, 100, t)  # persistent buying
     assert f.signed > 0
-    assert f.z > 0.5  # strongly one-sided
+    assert 0.5 < f.z <= 1.0  # strongly one-sided, but bounded to [-1, 1]
     # now heavy selling flips the sign over time
     for _ in range(10):
         t += 1.0
         f.update(Side.SELL, 200, t)
     assert f.signed < 0
-    assert f.z < 0
+    assert -1.0 <= f.z < 0.0
+
+
+def test_flow_z_stays_in_unit_interval():
+    f = FlowEstimator(halflife_s=10.0)
+    t = 0.0
+    # alternate large one-sided bursts with mixed prints of varying sizes
+    for i, side in enumerate(
+        [Side.BUY, Side.BUY, Side.SELL, Side.BUY, Side.SELL, Side.SELL] * 5
+    ):
+        t += 1.0
+        f.update(side, 50.0 + 25.0 * (i % 4), t)
+        assert -1.0 <= f.z <= 1.0
 
 
 def test_markout_toxicity_from_adverse_fills():

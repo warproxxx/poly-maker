@@ -105,7 +105,11 @@ class StrategyProfile(BaseModel):
     # the near-touch depth it consumed (both must hold to flag a toxic sweep)
     event_sweep_mult: float = 4.0
     event_sweep_frac: float = 0.8
-    trend_flow_z: float = 1.5
+    # FlowEstimator.z is the signed/absolute flow EWMA ratio, strictly bounded to
+    # [-1, 1]: it is the fraction of recent volume that was one-directional, not a
+    # standard-deviation z-score. Keep the threshold in the same range so TRENDING
+    # can actually trigger on flow.
+    trend_flow_z: float = Field(default=0.7, gt=0.0, le=1.0)
     # short/long realized-vol ratio that trips TRENDING (half size). On a thin
     # book microprice jitter inflates this without real trade flow, so raise it
     # for reward-farming markets that trade rarely.

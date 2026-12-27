@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from polymaker.config import StrategyProfile
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from polymaker.config import Config, StrategyProfile
 from polymaker.domain import Regime
 from polymaker.strategy.regime import RegimeInputs, RegimeMachine
 
@@ -61,14 +66,28 @@ def test_reduce_only_from_inventory_and_enddate():
 
 
 def test_trending_from_flow_and_vol():
-    p = StrategyProfile()  # trend_flow_z=1.5
+    p = StrategyProfile()  # trend_flow_z=0.7
     m = RegimeMachine()
-    assert m.decide(_inp(flow_z=2.0), p) == Regime.TRENDING
+    assert m.decide(_inp(flow_z=0.9), p) == Regime.TRENDING
+    assert m.decide(_inp(flow_z=-0.9), p) == Regime.TRENDING  # sign-agnostic
+    assert m.decide(_inp(flow_z=0.5), p) == Regime.QUIET  # below threshold
     assert m.decide(_inp(vol_ratio=3.0), p) == Regime.TRENDING
+
+
+def test_trend_flow_threshold_is_reachable():
+    with pytest.raises(ValidationError):
+        StrategyProfile(trend_flow_z=1.5)
+    assert StrategyProfile(trend_flow_z=1.0).trend_flow_z == 1.0
+    root = Path(__file__).resolve().parents[1]
+    for config_dir in ("config", "livecfg"):
+        cfg = Config.load(root / config_dir, load_env=False)
+        assert cfg.profiles
+        for profile in cfg.profiles.values():
+            assert 0.0 < profile.trend_flow_z <= 1.0
 
 
 def test_event_beats_reduce_only_and_trending():
     p = StrategyProfile()
     m = RegimeMachine()
-    r = m.decide(_inp(sweep_flagged=True, inventory_util=1.0, flow_z=5.0), p)
+    r = m.decide(_inp(sweep_flagged=True, inventory_util=1.0, flow_z=0.9), p)
     assert r == Regime.EVENT
